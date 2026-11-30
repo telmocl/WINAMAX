@@ -189,6 +189,16 @@ class VentanaPrincipal(QMainWindow):
         selection-background-color: #dbeafe;
         selection-color: #1e3a5f;
       }
+      QListWidget::item:selected, QListWidget::item:selected:!active {
+        background-color: #2563a8;
+        color: #ffffff;
+        border-radius: 3px;
+      }
+            QListWidget::item:selected, QListWidget::item:selected:!active {
+        background-color: #2563a8;
+        color: #ffffff;
+        border-radius: 3px;
+      }
       QLineEdit:focus, QComboBox:focus, QListWidget:focus, QTableView:focus, QTextEdit:focus {
         border: 1px solid #4b8ac6;
       }
@@ -788,7 +798,9 @@ class VentanaPrincipal(QMainWindow):
     self.lbl_ruta.setStyleSheet("color: #243247;")
 
     # Volver a mostrar secciones de datos
+    self.grupo_tabla.setTitle(f"Datos ({len(datos):,} filas)".replace(",", "."))
     self.grupo_tabla.setVisible(True)
+    self.btn_crear_modelo.setEnabled(True)
     self.grupo_variables.setEnabled(True)
 
     self.modelo_tabla = ModeloTabla(datos)
@@ -907,6 +919,7 @@ class VentanaPrincipal(QMainWindow):
     )
 
     self.grupo_modelo.setEnabled(True)
+    self.btn_crear_modelo.setEnabled(False)  # Un modelo cargado no tiene datos para reentrenar
     self.btn_guardar.setEnabled(True)
 
     # Configurar panel de predicción con las variables del modelo
@@ -947,6 +960,9 @@ class VentanaPrincipal(QMainWindow):
       self.train_processed = None
       self.test_processed = None
       self._descartar_modelo()
+      self.lbl_info_nulos.setText(
+          "Realice la separación de datos para ver el resumen y detectar valores inexistentes."
+      )
 
       self.grupo_split.setEnabled(True)
       self.grupo_preproc.setEnabled(False)
@@ -1299,6 +1315,9 @@ class VentanaPrincipal(QMainWindow):
 
       self.lbl_resultado_prediccion = QLabel("")
       self.lbl_resultado_prediccion.setAlignment(Qt.AlignmentFlag.AlignCenter)
+      self.lbl_resultado_prediccion.setStyleSheet(
+          "font-size: 22px; font-weight: bold; color: #1f5fa8; padding: 12px;"
+      )
       layout_principal_pred.addWidget(self.lbl_resultado_prediccion)
 
       self.inputs_prediccion: dict[str, QLineEdit] = {}
