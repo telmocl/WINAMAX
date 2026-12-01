@@ -2,6 +2,7 @@
 
 import logging
 import sys
+from string import Template
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -15,9 +16,10 @@ from PySide6.QtCore import (
     QObject,
     Qt,
     QThread,
+    QSettings,
     Signal,
 )
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QAction, QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -33,6 +35,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QProgressBar,
     QPushButton,
@@ -40,6 +43,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QTableView,
     QTextEdit,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -124,6 +128,192 @@ class TrabajadorCarga(QObject):
       self.terminado.emit(datos)
 
 
+# ----------------------------------------------------------------------
+# Temas visuales (claro y oscuro)
+# ----------------------------------------------------------------------
+TEMAS = {
+    "claro": {
+        "fondo": "#eef2f7", "tarjeta": "#ffffff", "borde": "#dbe3ee",
+        "texto": "#1e293b", "texto_suave": "#64748b", "texto_off": "#94a3b8",
+        "primario": "#4f46e5", "primario_hover": "#4338ca", "primario_press": "#3730a3",
+        "acento_fondo": "#eef2ff", "acento_borde": "#c7d2fe", "acento_texto": "#3730a3",
+        "input_fondo": "#ffffff", "input_borde": "#cbd5e1",
+        "boton_off_fondo": "#cbd5e1", "boton_off_texto": "#64748b",
+        "tabla_alterna": "#f8fafc", "rejilla": "#e2e8f0", "cabecera_tabla": "#f1f5f9",
+        "seleccion_fondo": "#e0e7ff", "seleccion_texto": "#1e1b4b",
+        "cabecera_ini": "#4f46e5", "cabecera_fin": "#7c3aed",
+        "barra_fondo": "#1e293b", "barra_texto": "#e2e8f0",
+        "resultado": "#4338ca",
+        "graf_figura": "#ffffff", "graf_ejes": "#ffffff", "graf_texto": "#334155",
+        "graf_rejilla": "#cbd5e1",
+    },
+    "oscuro": {
+        "fondo": "#0f172a", "tarjeta": "#1e293b", "borde": "#334155",
+        "texto": "#e2e8f0", "texto_suave": "#94a3b8", "texto_off": "#64748b",
+        "primario": "#6366f1", "primario_hover": "#818cf8", "primario_press": "#4f46e5",
+        "acento_fondo": "#1e1b4b", "acento_borde": "#4338ca", "acento_texto": "#c7d2fe",
+        "input_fondo": "#0f172a", "input_borde": "#475569",
+        "boton_off_fondo": "#334155", "boton_off_texto": "#64748b",
+        "tabla_alterna": "#172033", "rejilla": "#334155", "cabecera_tabla": "#273449",
+        "seleccion_fondo": "#312e81", "seleccion_texto": "#e0e7ff",
+        "cabecera_ini": "#312e81", "cabecera_fin": "#4c1d95",
+        "barra_fondo": "#020617", "barra_texto": "#cbd5e1",
+        "resultado": "#a5b4fc",
+        "graf_figura": "#1e293b", "graf_ejes": "#0f172a", "graf_texto": "#cbd5e1",
+        "graf_rejilla": "#475569",
+    },
+}
+
+PLANTILLA_ESTILO = Template("""
+  QMainWindow, QScrollArea, QWidget {
+    background-color: $fondo;
+    color: $texto;
+    font-family: "Segoe UI", sans-serif;
+    font-size: 10pt;
+  }
+  QScrollArea { border: none; }
+  QFrame#cabecera {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 $cabecera_ini, stop:1 $cabecera_fin);
+    border-radius: 12px;
+  }
+  QLabel#tituloApp { background: transparent; color: #ffffff; font-size: 18pt; font-weight: 800; }
+  QLabel#subtituloApp { background: transparent; color: #e0e7ff; font-size: 9.5pt; }
+  QToolButton#botonAjustes {
+    background-color: rgba(255, 255, 255, 0.16);
+    color: #ffffff;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    border-radius: 18px;
+    font-size: 15pt;
+    min-width: 36px; min-height: 36px;
+  }
+  QToolButton#botonAjustes:hover { background-color: rgba(255, 255, 255, 0.28); }
+  QToolButton#botonAjustes::menu-indicator { image: none; width: 0px; }
+  QMenu {
+    background-color: $tarjeta; color: $texto;
+    border: 1px solid $borde; border-radius: 8px; padding: 6px;
+  }
+  QMenu::item { padding: 7px 22px 7px 26px; border-radius: 5px; }
+  QMenu::item:selected { background-color: $seleccion_fondo; color: $seleccion_texto; }
+  QGroupBox {
+    background-color: $tarjeta;
+    border: 1px solid $borde;
+    border-radius: 12px;
+    margin-top: 16px;
+    padding: 18px 14px 14px;
+    font-weight: 600;
+  }
+  QGroupBox::title {
+    subcontrol-origin: margin;
+    left: 14px;
+    padding: 3px 12px;
+    background-color: $primario;
+    color: #ffffff;
+    border-radius: 9px;
+  }
+  QGroupBox:disabled { color: $texto_off; }
+  QGroupBox::title:disabled { background-color: $boton_off_fondo; color: $boton_off_texto; }
+  QPushButton {
+    background-color: $primario;
+    color: #ffffff;
+    border: none;
+    border-radius: 8px;
+    padding: 8px 16px;
+    min-height: 18px;
+    font-weight: 600;
+  }
+  QPushButton:hover { background-color: $primario_hover; }
+  QPushButton:pressed { background-color: $primario_press; }
+  QPushButton:disabled { background-color: $boton_off_fondo; color: $boton_off_texto; }
+  QLineEdit, QComboBox, QListWidget, QTableView, QTextEdit {
+    background-color: $input_fondo;
+    color: $texto;
+    border: 1px solid $input_borde;
+    border-radius: 8px;
+    padding: 6px;
+    selection-background-color: $seleccion_fondo;
+    selection-color: $seleccion_texto;
+  }
+  QLineEdit:disabled, QComboBox:disabled, QListWidget:disabled, QTextEdit:disabled {
+    color: $texto_off;
+  }
+  QLineEdit:focus, QComboBox:focus, QListWidget:focus, QTableView:focus, QTextEdit:focus {
+    border: 2px solid $primario;
+  }
+  QComboBox QAbstractItemView {
+    background-color: $tarjeta; color: $texto;
+    selection-background-color: $primario; selection-color: #ffffff;
+    border: 1px solid $borde;
+  }
+  QListWidget::item { padding: 3px 4px; }
+  QListWidget::item:selected, QListWidget::item:selected:!active {
+    background-color: $primario;
+    color: #ffffff;
+    border-radius: 4px;
+  }
+  QTableView {
+    gridline-color: $rejilla;
+    alternate-background-color: $tabla_alterna;
+  }
+  QTableCornerButton::section { background-color: $cabecera_tabla; border: none; }
+  QHeaderView::section {
+    background-color: $cabecera_tabla;
+    color: $texto;
+    border: none;
+    border-right: 1px solid $borde;
+    border-bottom: 1px solid $borde;
+    padding: 7px;
+    font-weight: 600;
+  }
+  QFrame#panelMetricas {
+    background-color: $tabla_alterna;
+    border: 1px solid $borde;
+    border-radius: 10px;
+  }
+  QFrame#panelFormula {
+    background-color: $acento_fondo;
+    border: 1px solid $acento_borde;
+    border-left: 5px solid $primario;
+    border-radius: 10px;
+  }
+  QLabel#lblSubtituloFormula {
+    background: transparent; color: $primario; font-size: 9pt; font-weight: 600;
+  }
+  QLabel#lblFormula {
+    background: transparent; color: $acento_texto; font-size: 13pt; font-weight: 700;
+  }
+  QLabel#lblRuta { color: $texto_suave; }
+  QLabel#lblInfoNulos { margin-top: 6px; color: $texto; }
+  QLabel#lblResultadoPrediccion {
+    font-size: 22px; font-weight: bold; color: $resultado; padding: 12px;
+    background: transparent;
+  }
+  QRadioButton { spacing: 8px; padding: 3px 0; background: transparent; }
+  QRadioButton::indicator {
+    width: 14px; height: 14px; border-radius: 8px;
+    border: 2px solid $input_borde; background-color: $input_fondo;
+  }
+  QRadioButton::indicator:checked { border: 2px solid $primario; background-color: $primario; }
+  QRadioButton:disabled { color: $texto_off; }
+  QScrollBar:vertical { background: transparent; width: 12px; margin: 2px; }
+  QScrollBar:horizontal { background: transparent; height: 12px; margin: 2px; }
+  QScrollBar::handle:vertical, QScrollBar::handle:horizontal {
+    background: $input_borde; border-radius: 4px; min-height: 30px; min-width: 30px;
+  }
+  QScrollBar::handle:hover { background: $texto_suave; }
+  QScrollBar::add-line, QScrollBar::sub-line { width: 0px; height: 0px; }
+  QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
+  QStatusBar { background-color: $barra_fondo; color: $barra_texto; }
+  QStatusBar QLabel { background: transparent; color: $barra_texto; padding: 2px 6px; }
+  QProgressBar {
+    border: 1px solid $input_borde; border-radius: 4px;
+    background-color: $input_fondo; max-height: 14px;
+  }
+  QProgressBar::chunk { background-color: $primario; border-radius: 3px; }
+  QMessageBox { background-color: $tarjeta; }
+  QMessageBox QLabel { background: transparent; color: $texto; }
+""")
+
+
 class VentanaPrincipal(QMainWindow):
 
   def __init__(self):
@@ -135,119 +325,6 @@ class VentanaPrincipal(QMainWindow):
     self.resize(min(1000, pantalla.width()), min(720, pantalla.height()))
     self.setMinimumSize(640, 480)
 
-    self.setStyleSheet("""
-      QMainWindow, QScrollArea, QWidget {
-        background-color: #f5f7fa;
-        color: #243247;
-        font-family: "Segoe UI", sans-serif;
-        font-size: 10pt;
-      }
-      QScrollArea {
-        border: none;
-      }
-      QGroupBox {
-        background-color: #ffffff;
-        border: 1px solid #dce3ec;
-        border-radius: 8px;
-        margin-top: 12px;
-        padding: 14px 12px 12px;
-        font-weight: 600;
-      }
-      QGroupBox::title {
-        subcontrol-origin: margin;
-        left: 12px;
-        padding: 0 5px;
-        color: #334b68;
-      }
-      QGroupBox:disabled {
-        color: #94a3b8;
-      }
-      QPushButton {
-        background-color: #2563a6;
-        color: #ffffff;
-        border: none;
-        border-radius: 5px;
-        padding: 8px 14px;
-        min-height: 18px;
-        font-weight: 600;
-      }
-      QPushButton:hover {
-        background-color: #1d528d;
-      }
-      QPushButton:pressed {
-        background-color: #174371;
-      }
-      QPushButton:disabled {
-        background-color: #cbd5e1;
-        color: #64748b;
-      }
-      QLineEdit, QComboBox, QListWidget, QTableView, QTextEdit {
-        background-color: #ffffff;
-        border: 1px solid #cbd5e1;
-        border-radius: 5px;
-        padding: 6px;
-        selection-background-color: #dbeafe;
-        selection-color: #1e3a5f;
-      }
-      QListWidget::item:selected, QListWidget::item:selected:!active {
-        background-color: #2563a8;
-        color: #ffffff;
-        border-radius: 3px;
-      }
-            QListWidget::item:selected, QListWidget::item:selected:!active {
-        background-color: #2563a8;
-        color: #ffffff;
-        border-radius: 3px;
-      }
-      QLineEdit:focus, QComboBox:focus, QListWidget:focus, QTableView:focus, QTextEdit:focus {
-        border: 1px solid #4b8ac6;
-      }
-      QTableView {
-        gridline-color: #e2e8f0;
-        alternate-background-color: #f8fafc;
-      }
-      QHeaderView::section {
-        background-color: #edf2f7;
-        color: #334b68;
-        border: none;
-        border-right: 1px solid #dce3ec;
-        border-bottom: 1px solid #dce3ec;
-        padding: 7px;
-        font-weight: 600;
-      }
-      QFrame#panelMetricas {
-        background-color: #f8fafc;
-        border: 1px solid #dce3ec;
-        border-radius: 6px;
-      }
-      QFrame#panelFormula {
-        background-color: #eff6ff;
-        border: 1px solid #bfdbfe;
-        border-left: 4px solid #2563a6;
-        border-radius: 6px;
-      }
-      QRadioButton {
-        spacing: 7px;
-        padding: 3px 0;
-      }
-      QRadioButton::indicator {
-        width: 15px;
-        height: 15px;
-      }
-      QStatusBar {
-        background-color: #edf2f7;
-        border-top: 1px solid #dce3ec;
-      }
-      QProgressBar {
-        border: 1px solid #cbd5e1;
-        border-radius: 4px;
-        background-color: #ffffff;
-        max-height: 14px;
-      }
-      QProgressBar::chunk {
-        background-color: #2563a6;
-      }
-    """)
 
     # Estado del pipeline
     self.datos: pd.DataFrame | None = None
@@ -283,6 +360,40 @@ class VentanaPrincipal(QMainWindow):
     layout_principal.setContentsMargins(18, 18, 18, 18)
     layout_principal.setSpacing(12)
 
+    # --- Cabecera con ajustes (modo oscuro) ---
+    self._ajustes = QSettings("WINAMAX", "WINAMAX")
+    self._tema_actual = "oscuro" if self._ajustes.value("tema", "claro") == "oscuro" else "claro"
+
+    cabecera = QFrame()
+    cabecera.setObjectName("cabecera")
+    layout_cabecera = QHBoxLayout(cabecera)
+    layout_cabecera.setContentsMargins(20, 14, 14, 14)
+    textos_cabecera = QVBoxLayout()
+    textos_cabecera.setSpacing(0)
+    lbl_titulo_app = QLabel("WINAMAX")
+    lbl_titulo_app.setObjectName("tituloApp")
+    lbl_subtitulo_app = QLabel("Pipeline de Machine Learning · Regresión lineal")
+    lbl_subtitulo_app.setObjectName("subtituloApp")
+    textos_cabecera.addWidget(lbl_titulo_app)
+    textos_cabecera.addWidget(lbl_subtitulo_app)
+    layout_cabecera.addLayout(textos_cabecera)
+    layout_cabecera.addStretch(1)
+
+    self.btn_ajustes = QToolButton()
+    self.btn_ajustes.setObjectName("botonAjustes")
+    self.btn_ajustes.setText("⚙")
+    self.btn_ajustes.setToolTip("Ajustes")
+    self.btn_ajustes.setPopupMode(QToolButton.InstantPopup)
+    menu_ajustes = QMenu(self.btn_ajustes)
+    self.accion_modo_oscuro = QAction("Modo oscuro", self)
+    self.accion_modo_oscuro.setCheckable(True)
+    self.accion_modo_oscuro.setChecked(self._tema_actual == "oscuro")
+    self.accion_modo_oscuro.toggled.connect(self._cambiar_modo_oscuro)
+    menu_ajustes.addAction(self.accion_modo_oscuro)
+    self.btn_ajustes.setMenu(menu_ajustes)
+    layout_cabecera.addWidget(self.btn_ajustes, alignment=Qt.AlignVCenter)
+    layout_principal.addWidget(cabecera)
+
     # --- 1. Selección de archivo y Carga de Modelo ---
     grupo_archivo = QGroupBox("1. Cargar datos (o cargar un modelo guardado)")
     layout_archivo = QHBoxLayout(grupo_archivo)
@@ -300,7 +411,7 @@ class VentanaPrincipal(QMainWindow):
     layout_archivo.addWidget(self.btn_cargar_modelo)
 
     self.lbl_ruta = QLabel(TEXTO_INICIO)
-    self.lbl_ruta.setStyleSheet("color: #64748b;")
+    self.lbl_ruta.setObjectName("lblRuta")
     self.lbl_ruta.setWordWrap(True)
     self.lbl_ruta.setTextInteractionFlags(Qt.TextSelectableByMouse)
     layout_archivo.addWidget(self.lbl_ruta, stretch=1)
@@ -395,7 +506,7 @@ class VentanaPrincipal(QMainWindow):
 
     self.lbl_info_nulos = QLabel("Realice la separación de datos para ver el resumen y detectar valores inexistentes.")
     self.lbl_info_nulos.setWordWrap(True)
-    self.lbl_info_nulos.setStyleSheet("margin-top: 6px; color: #334b68;")
+    self.lbl_info_nulos.setObjectName("lblInfoNulos")
     layout_split.addWidget(self.lbl_info_nulos)
 
     layout_principal.addWidget(self.grupo_split)
@@ -505,17 +616,13 @@ class VentanaPrincipal(QMainWindow):
     layout_panel_formula.setSpacing(4)
 
     lbl_subtitulo_formula = QLabel("Fórmula de regresión obtenida:")
-    lbl_subtitulo_formula.setStyleSheet(
-        "color: #2563a6; font-size: 9pt; font-weight: 600; background: transparent;"
-    )
+    lbl_subtitulo_formula.setObjectName("lblSubtituloFormula")
     layout_panel_formula.addWidget(lbl_subtitulo_formula)
 
     self.lbl_formula = QLabel("-")
     self.lbl_formula.setWordWrap(True)
     self.lbl_formula.setTextInteractionFlags(Qt.TextSelectableByMouse)
-    self.lbl_formula.setStyleSheet(
-        "color: #1e3a5f; font-size: 13pt; font-weight: 700; background: transparent;"
-    )
+    self.lbl_formula.setObjectName("lblFormula")
     layout_panel_formula.addWidget(self.lbl_formula)
     layout_panel_formula.addStretch(1)
 
@@ -536,6 +643,7 @@ class VentanaPrincipal(QMainWindow):
     self.fig, self.ax = plt.subplots(figsize=(6, 3.5))
     self.canvas = FigureCanvas(self.fig)
     self.canvas.setMinimumHeight(260)
+    self._aplicar_tema()
     layout_modelo.addWidget(self.canvas)
 
     layout_principal.addWidget(self.grupo_modelo)
@@ -644,6 +752,40 @@ class VentanaPrincipal(QMainWindow):
     finally:
       self._sincronizando_columnas = False
 
+  # ------------------------------------------------------------------
+  # Tema visual
+  # ------------------------------------------------------------------
+  def _cambiar_modo_oscuro(self, activado: bool):
+    self._tema_actual = "oscuro" if activado else "claro"
+    self._ajustes.setValue("tema", self._tema_actual)
+    self._aplicar_tema()
+
+  def _aplicar_tema(self):
+    colores = TEMAS[self._tema_actual]
+    self.setStyleSheet(PLANTILLA_ESTILO.substitute(colores))
+    self._estilizar_grafico()
+    self.canvas.draw_idle()
+
+  def _estilizar_grafico(self):
+    colores = TEMAS[self._tema_actual]
+    texto = colores["graf_texto"]
+    self.fig.set_facecolor(colores["graf_figura"])
+    self.ax.set_facecolor(colores["graf_ejes"])
+    self.ax.tick_params(colors=texto)
+    self.ax.xaxis.label.set_color(texto)
+    self.ax.yaxis.label.set_color(texto)
+    self.ax.title.set_color(texto)
+    for lado, borde in self.ax.spines.items():
+      borde.set_color(colores["graf_rejilla"])
+      borde.set_visible(lado in ("left", "bottom"))
+    self.ax.grid(True, linestyle=":", alpha=0.7, color=colores["graf_rejilla"])
+    leyenda = self.ax.get_legend()
+    if leyenda is not None:
+      leyenda.get_frame().set_facecolor(colores["graf_figura"])
+      leyenda.get_frame().set_edgecolor(colores["graf_rejilla"])
+      for t in leyenda.get_texts():
+        t.set_color(texto)
+
   def _establecer_metricas(
       self,
       r2_train: str = "-",
@@ -709,6 +851,7 @@ class VentanaPrincipal(QMainWindow):
 
     self.ax.clear()
     self.ax.grid(True, linestyle=":", alpha=0.7)
+    self._estilizar_grafico()
     self.fig.tight_layout()
     self.canvas.draw()
 
@@ -795,7 +938,6 @@ class VentanaPrincipal(QMainWindow):
     self._columnas_marcadas.clear()
 
     self.lbl_ruta.setText(str(ruta))
-    self.lbl_ruta.setStyleSheet("color: #243247;")
 
     # Volver a mostrar secciones de datos
     self.grupo_tabla.setTitle(f"Datos ({len(datos):,} filas)".replace(",", "."))
@@ -894,7 +1036,6 @@ class VentanaPrincipal(QMainWindow):
     self.test_processed = None
 
     self.lbl_ruta.setText(f"Modelo cargado: {ruta}")
-    self.lbl_ruta.setStyleSheet("color: #243247;")
 
     # Ocultar secciones relacionadas con datos
     self.grupo_tabla.setVisible(False)
@@ -1274,6 +1415,7 @@ class VentanaPrincipal(QMainWindow):
 
       self.ax.legend()
       self.ax.grid(True, linestyle=":", alpha=0.7)
+      self._estilizar_grafico()
       self.fig.tight_layout()
       self.canvas.draw()
 
@@ -1315,9 +1457,7 @@ class VentanaPrincipal(QMainWindow):
 
       self.lbl_resultado_prediccion = QLabel("")
       self.lbl_resultado_prediccion.setAlignment(Qt.AlignmentFlag.AlignCenter)
-      self.lbl_resultado_prediccion.setStyleSheet(
-          "font-size: 22px; font-weight: bold; color: #1f5fa8; padding: 12px;"
-      )
+      self.lbl_resultado_prediccion.setObjectName("lblResultadoPrediccion")
       layout_principal_pred.addWidget(self.lbl_resultado_prediccion)
 
       self.inputs_prediccion: dict[str, QLineEdit] = {}
