@@ -17,9 +17,10 @@ from PySide6.QtCore import (
     Qt,
     QThread,
     QSettings,
+    QTimer,
     Signal,
 )
-from PySide6.QtGui import QAction, QGuiApplication
+from PySide6.QtGui import QAction, QActionGroup, QColor, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -66,6 +67,17 @@ from winamax.utilidades import (
 logger = logging.getLogger(__name__)
 
 FILTRO_ARCHIVOS = "Datasets (*.csv *.xlsx *.xls *.sqlite *.db)"
+EXTENSIONES_DATASET = {".csv", ".xlsx", ".xls", ".sqlite", ".db"}
+TEXTO_SUBTITULO = "Pipeline de Machine Learning · Regresión lineal"
+FRASES_DISCO = [
+    "🪩 ¡Que empiece la fiesta de los datos!",
+    "💃 Regresión lineal, ritmo constante",
+    "🕺 Bailando con los mínimos cuadrados",
+    "🎶 R² sube, la pista se calienta",
+    "✨ Train y Test en la misma pista",
+    "🎧 Pinchando datos desde 2026",
+]
+VELOCIDADES_DISCO = {"Lenta": 300, "Normal": 150, "Rápida": 80}
 
 TEXTO_INICIO = (
     "Para empezar, cargue un dataset para crear un modelo "
@@ -272,9 +284,15 @@ PLANTILLA_ESTILO = Template("""
   QFrame#panelFormula {
     background-color: $acento_fondo;
     border: 1px solid $acento_borde;
-    border-left: 5px solid $primario;
     border-radius: 10px;
   }
+  QToolButton#botonCopiar {
+    background-color: transparent; color: $primario;
+    border: 1px solid $acento_borde; border-radius: 6px;
+    padding: 2px 10px; font-size: 8.5pt; font-weight: 600;
+  }
+  QToolButton#botonCopiar:hover { background-color: $seleccion_fondo; }
+  QToolButton#botonCopiar:disabled { color: $texto_off; border-color: $borde; }
   QLabel#lblSubtituloFormula {
     background: transparent; color: $primario; font-size: 9pt; font-weight: 600;
   }
@@ -282,6 +300,13 @@ PLANTILLA_ESTILO = Template("""
     background: transparent; color: $acento_texto; font-size: 13pt; font-weight: 700;
   }
   QLabel#lblRuta { color: $texto_suave; }
+  QToolTip {
+    background-color: $tarjeta; color: $texto;
+    border: 1px solid $borde; border-radius: 6px; padding: 6px;
+  }
+  QLabel#lblResumenDatos { color: $texto_suave; font-size: 9pt; padding-top: 4px; }
+  QLabel#lblHistorial { color: $texto_suave; font-size: 9pt; }
+  QLineEdit[invalido="true"] { border: 2px solid #ef4444; }
   QLabel#lblInfoNulos { margin-top: 6px; color: $texto; }
   QLabel#lblResultadoPrediccion {
     font-size: 22px; font-weight: bold; color: $resultado; padding: 12px;
@@ -362,7 +387,17 @@ class VentanaPrincipal(QMainWindow):
 
     # --- Cabecera con ajustes (modo oscuro) ---
     self._ajustes = QSettings("WINAMAX", "WINAMAX")
+    self.setAcceptDrops(True)
     self._tema_actual = "oscuro" if self._ajustes.value("tema", "claro") == "oscuro" else "claro"
+
+    # Modo discoteca
+    self._disco_activo = False
+    self._disco_tono = 0
+    self._disco_pasos = 0
+    self._mayor_edad_confirmado = False
+    self._temporizador_disco = QTimer(self)
+    self._temporizador_disco.setInterval(150)
+    self._temporizador_disco.timeout.connect(self._paso_disco)
 
     cabecera = QFrame()
     cabecera.setObjectName("cabecera")
@@ -370,12 +405,12 @@ class VentanaPrincipal(QMainWindow):
     layout_cabecera.setContentsMargins(20, 14, 14, 14)
     textos_cabecera = QVBoxLayout()
     textos_cabecera.setSpacing(0)
-    lbl_titulo_app = QLabel("WINAMAX")
-    lbl_titulo_app.setObjectName("tituloApp")
-    lbl_subtitulo_app = QLabel("Pipeline de Machine Learning · Regresión lineal")
-    lbl_subtitulo_app.setObjectName("subtituloApp")
-    textos_cabecera.addWidget(lbl_titulo_app)
-    textos_cabecera.addWidget(lbl_subtitulo_app)
+    self.lbl_titulo_app = QLabel("WINAMAX")
+    self.lbl_titulo_app.setObjectName("tituloApp")
+    self.lbl_subtitulo_app = QLabel(TEXTO_SUBTITULO)
+    self.lbl_subtitulo_app.setObjectName("subtituloApp")
+    textos_cabecera.addWidget(self.lbl_titulo_app)
+    textos_cabecera.addWidget(self.lbl_subtitulo_app)
     layout_cabecera.addLayout(textos_cabecera)
     layout_cabecera.addStretch(1)
 
@@ -390,6 +425,25 @@ class VentanaPrincipal(QMainWindow):
     self.accion_modo_oscuro.setChecked(self._tema_actual == "oscuro")
     self.accion_modo_oscuro.toggled.connect(self._cambiar_modo_oscuro)
     menu_ajustes.addAction(self.accion_modo_oscuro)
+
+    self.accion_modo_disco = QAction("Modo discoteca 🪩 (+18)", self)
+    self.accion_modo_disco.setCheckable(True)
+    self.accion_modo_disco.toggled.connect(self._cambiar_modo_disco)
+    menu_ajustes.addAction(self.accion_modo_disco)
+
+    self.menu_velocidad_disco = menu_ajustes.addMenu("Velocidad de la discoteca")
+    grupo_velocidad = QActionGroup(self)
+    grupo_velocidad.setExclusive(True)
+    for nombre, intervalo in VELOCIDADES_DISCO.items():
+      accion = QAction(nombre, self, checkable=True)
+      accion.setChecked(nombre == "Normal")
+      accion.triggered.connect(
+          lambda _=False, ms=intervalo: self._temporizador_disco.setInterval(ms)
+      )
+      grupo_velocidad.addAction(accion)
+      self.menu_velocidad_disco.addAction(accion)
+    self.menu_velocidad_disco.setEnabled(False)
+
     self.btn_ajustes.setMenu(menu_ajustes)
     layout_cabecera.addWidget(self.btn_ajustes, alignment=Qt.AlignVCenter)
     layout_principal.addWidget(cabecera)
@@ -402,12 +456,19 @@ class VentanaPrincipal(QMainWindow):
     self.btn_cargar.setMinimumHeight(36)
     self.btn_cargar.setMaximumWidth(160)
     self.btn_cargar.clicked.connect(self.seleccionar_archivo)
+    self.btn_cargar.setShortcut(QKeySequence("Ctrl+O"))
+    self.btn_cargar.setToolTip(
+        "Abrir un dataset CSV, Excel o SQLite (Ctrl+O).\n"
+        "También puede arrastrar el archivo a la ventana."
+    )
     layout_archivo.addWidget(self.btn_cargar)
 
     self.btn_cargar_modelo = QPushButton("Cargar modelo")
     self.btn_cargar_modelo.setMinimumHeight(36)
     self.btn_cargar_modelo.setMaximumWidth(160)
     self.btn_cargar_modelo.clicked.connect(self.dialogo_cargar_modelo)
+    self.btn_cargar_modelo.setShortcut(QKeySequence("Ctrl+M"))
+    self.btn_cargar_modelo.setToolTip("Abrir un modelo guardado (.joblib) (Ctrl+M)")
     layout_archivo.addWidget(self.btn_cargar_modelo)
 
     self.lbl_ruta = QLabel(TEXTO_INICIO)
@@ -439,6 +500,11 @@ class VentanaPrincipal(QMainWindow):
     self.tabla.viewport().installEventFilter(self)
     self.tabla.horizontalHeader().viewport().installEventFilter(self)
     layout_tabla.addWidget(self.tabla)
+
+    self.lbl_resumen_datos = QLabel("")
+    self.lbl_resumen_datos.setObjectName("lblResumenDatos")
+    self.lbl_resumen_datos.setWordWrap(True)
+    layout_tabla.addWidget(self.lbl_resumen_datos)
 
     layout_principal.addWidget(self.grupo_tabla, stretch=1)
 
@@ -617,7 +683,17 @@ class VentanaPrincipal(QMainWindow):
 
     lbl_subtitulo_formula = QLabel("Fórmula de regresión obtenida:")
     lbl_subtitulo_formula.setObjectName("lblSubtituloFormula")
-    layout_panel_formula.addWidget(lbl_subtitulo_formula)
+    fila_subtitulo_formula = QHBoxLayout()
+    fila_subtitulo_formula.addWidget(lbl_subtitulo_formula)
+    fila_subtitulo_formula.addStretch(1)
+    self.btn_copiar_formula = QToolButton()
+    self.btn_copiar_formula.setObjectName("botonCopiar")
+    self.btn_copiar_formula.setText("Copiar")
+    self.btn_copiar_formula.setToolTip("Copiar la fórmula al portapapeles")
+    self.btn_copiar_formula.setEnabled(False)
+    self.btn_copiar_formula.clicked.connect(self._copiar_formula)
+    fila_subtitulo_formula.addWidget(self.btn_copiar_formula)
+    layout_panel_formula.addLayout(fila_subtitulo_formula)
 
     self.lbl_formula = QLabel("-")
     self.lbl_formula.setWordWrap(True)
@@ -637,7 +713,20 @@ class VentanaPrincipal(QMainWindow):
     self.btn_guardar.setMaximumWidth(260)
     self.btn_guardar.setEnabled(False)
     self.btn_guardar.clicked.connect(self.guardar_modelo_disco)
-    layout_modelo.addWidget(self.btn_guardar, alignment=Qt.AlignLeft)
+    self.btn_guardar.setShortcut(QKeySequence("Ctrl+S"))
+    self.btn_guardar.setToolTip("Guardar el modelo en disco (Ctrl+S)")
+    self.btn_exportar_grafico = QPushButton("Exportar gráfico")
+    self.btn_exportar_grafico.setMinimumHeight(36)
+    self.btn_exportar_grafico.setMaximumWidth(200)
+    self.btn_exportar_grafico.setEnabled(False)
+    self.btn_exportar_grafico.setToolTip("Guardar el gráfico como imagen PNG, SVG o PDF")
+    self.btn_exportar_grafico.clicked.connect(self._exportar_grafico)
+
+    fila_botones_modelo = QHBoxLayout()
+    fila_botones_modelo.addWidget(self.btn_guardar)
+    fila_botones_modelo.addWidget(self.btn_exportar_grafico)
+    fila_botones_modelo.addStretch(1)
+    layout_modelo.addLayout(fila_botones_modelo)
 
     # Gráfico de ajuste embebido con Matplotlib
     self.fig, self.ax = plt.subplots(figsize=(6, 3.5))
@@ -760,14 +849,17 @@ class VentanaPrincipal(QMainWindow):
     self._ajustes.setValue("tema", self._tema_actual)
     self._aplicar_tema()
 
+  def _colores_actuales(self) -> dict:
+    return self._colores_disco() if self._disco_activo else TEMAS[self._tema_actual]
+
   def _aplicar_tema(self):
-    colores = TEMAS[self._tema_actual]
+    colores = self._colores_actuales()
     self.setStyleSheet(PLANTILLA_ESTILO.substitute(colores))
     self._estilizar_grafico()
     self.canvas.draw_idle()
 
   def _estilizar_grafico(self):
-    colores = TEMAS[self._tema_actual]
+    colores = self._colores_actuales()
     texto = colores["graf_texto"]
     self.fig.set_facecolor(colores["graf_figura"])
     self.ax.set_facecolor(colores["graf_ejes"])
@@ -785,6 +877,123 @@ class VentanaPrincipal(QMainWindow):
       leyenda.get_frame().set_edgecolor(colores["graf_rejilla"])
       for t in leyenda.get_texts():
         t.set_color(texto)
+
+  # ------------------------------------------------------------------
+  # Modo discoteca
+  # ------------------------------------------------------------------
+  def _colores_disco(self) -> dict:
+    """Tema oscuro cuyos colores de acento giran por el círculo cromático."""
+    h = self._disco_tono
+
+    def c(desfase: int, sat: int, val: int) -> str:
+      return QColor.fromHsv((h + desfase) % 360, sat, val).name()
+
+    colores = dict(TEMAS["oscuro"])
+    colores.update({
+        "fondo": c(0, 200, 28),
+        "tarjeta": c(0, 170, 52),
+        "borde": c(0, 160, 110),
+        "primario": c(0, 220, 170),
+        "primario_hover": c(0, 200, 200),
+        "primario_press": c(0, 230, 140),
+        "cabecera_ini": c(0, 230, 200),
+        "cabecera_fin": c(120, 230, 200),
+        "acento_fondo": c(60, 170, 55),
+        "acento_borde": c(60, 200, 170),
+        "acento_texto": c(60, 90, 255),
+        "seleccion_fondo": c(180, 200, 120),
+        "seleccion_texto": "#ffffff",
+        "resultado": c(90, 110, 255),
+        "tabla_alterna": c(0, 180, 40),
+        "cabecera_tabla": c(0, 170, 70),
+        "graf_figura": c(0, 170, 52),
+        "graf_ejes": c(0, 200, 28),
+        "graf_rejilla": c(0, 140, 120),
+    })
+    return colores
+
+  def _paso_disco(self):
+    self._disco_tono = (self._disco_tono + 5) % 360
+    self._disco_pasos += 1
+    self._aplicar_tema()
+    self._titulo_arcoiris()
+    if self._disco_pasos % 20 == 0:
+      frase = FRASES_DISCO[(self._disco_pasos // 20) % len(FRASES_DISCO)]
+      self.lbl_subtitulo_app.setText(frase)
+    if self._disco_pasos % 3 == 0:
+      self._puntos_arcoiris()
+
+  def _titulo_arcoiris(self):
+    """Cada letra del título con un color distinto que va girando."""
+    letras = []
+    for i, letra in enumerate("WINAMAX"):
+      color = QColor.fromHsv((self._disco_tono + i * 40) % 360, 200, 255).name()
+      letras.append(f'<span style="color:{color}">{letra}</span>')
+    self.lbl_titulo_app.setText("".join(letras) + " 🪩")
+
+  def _puntos_arcoiris(self):
+    """Colorea los puntos del gráfico con un arcoíris que se desplaza."""
+    colecciones = self.ax.collections
+    if not colecciones:
+      return
+    import numpy as np
+    for desfase, coleccion in enumerate(colecciones):
+      n = len(coleccion.get_offsets())
+      if n == 0:
+        continue
+      if not hasattr(coleccion, "_color_original"):
+        coleccion._color_original = coleccion.get_facecolors().copy()
+      base = (self._disco_tono / 360 + desfase * 0.5) % 1.0
+      tonos = (base + np.linspace(0, 1, n, endpoint=False)) % 1.0
+      colores = [QColor.fromHsvF(t, 0.85, 1.0).getRgbF() for t in tonos]
+      coleccion.set_facecolors(colores)
+    self.canvas.draw_idle()
+
+  def _restaurar_tras_disco(self):
+    self.lbl_titulo_app.setText("WINAMAX")
+    self.lbl_subtitulo_app.setText(TEXTO_SUBTITULO)
+    for coleccion in self.ax.collections:
+      if hasattr(coleccion, "_color_original"):
+        coleccion.set_facecolors(coleccion._color_original)
+        del coleccion._color_original
+    self.canvas.draw_idle()
+
+  def _confirmar_mayoria_edad(self) -> bool:
+    if self._mayor_edad_confirmado:
+      return True
+    resp = QMessageBox.question(
+        self,
+        "Modo discoteca",
+        "El modo discoteca está reservado a mayores de edad (18 años o más) "
+        "y muestra colores cambiantes que pueden molestar a personas "
+        "sensibles a la luz.\n\n¿Eres mayor de edad y quieres activarlo?",
+        QMessageBox.Yes | QMessageBox.No,
+        QMessageBox.No,
+    )
+    if resp == QMessageBox.Yes:
+      self._mayor_edad_confirmado = True
+      return True
+    self._aviso("Modo discoteca", "El modo discoteca solo está disponible para mayores de edad.")
+    return False
+
+  def _cambiar_modo_disco(self, activado: bool):
+    if activado and not self._confirmar_mayoria_edad():
+      self.accion_modo_disco.blockSignals(True)
+      self.accion_modo_disco.setChecked(False)
+      self.accion_modo_disco.blockSignals(False)
+      return
+
+    self._disco_activo = activado
+    self.accion_modo_oscuro.setEnabled(not activado)
+    self.menu_velocidad_disco.setEnabled(activado)
+    if activado:
+      self._disco_pasos = 0
+      self.lbl_subtitulo_app.setText(FRASES_DISCO[0])
+      self._temporizador_disco.start()
+    else:
+      self._temporizador_disco.stop()
+      self._restaurar_tras_disco()
+    self._aplicar_tema()   # al apagarlo vuelve al tema claro/oscuro guardado
 
   def _establecer_metricas(
       self,
@@ -847,6 +1056,8 @@ class VentanaPrincipal(QMainWindow):
     self.txt_descripcion.setEnabled(False)
 
     self.lbl_formula.setText("-")
+    self.btn_copiar_formula.setEnabled(False)
+    self.btn_exportar_grafico.setEnabled(False)
     self._establecer_metricas()
 
     self.ax.clear()
@@ -890,10 +1101,11 @@ class VentanaPrincipal(QMainWindow):
         return
 
     archivo, _ = QFileDialog.getOpenFileName(
-        self, "Seleccionar dataset", "", FILTRO_ARCHIVOS
+        self, "Seleccionar dataset", self._ultima_carpeta(), FILTRO_ARCHIVOS
     )
     if not archivo:
       return
+    self._recordar_carpeta(archivo)
     self.cargar_archivo(Path(archivo))
 
   def cargar_archivo(self, ruta: Path):
@@ -957,10 +1169,18 @@ class VentanaPrincipal(QMainWindow):
 
       for col in datos.columns:
         col_str = str(col)
-        self.list_features.addItem(QListWidgetItem(col_str))
+        ayuda = self._describir_columna(datos[col])
+        item = QListWidgetItem(col_str)
+        item.setToolTip(ayuda)
+        self.list_features.addItem(item)
         self.combo_target.addItem(col_str, col_str)
+        self.combo_target.setItemData(
+            self.combo_target.count() - 1, ayuda, Qt.ToolTipRole
+        )
     finally:
       self._sincronizando_columnas = False
+
+    self.lbl_resumen_datos.setText(self._resumen_dataset(datos))
 
     self.features_seleccionadas = []
     self.target_seleccionado = None
@@ -980,7 +1200,145 @@ class VentanaPrincipal(QMainWindow):
     self.grupo_modelo.setEnabled(False)
     self.grupo_prediccion.setEnabled(False)
 
+  # ------------------------------------------------------------------
+  # Comodidades: carpeta recordada, arrastrar y soltar, copiar fórmula
+  # ------------------------------------------------------------------
+  def _ultima_carpeta(self) -> str:
+    carpeta = self._ajustes.value("ultima_carpeta", "")
+    return carpeta if carpeta and Path(carpeta).is_dir() else ""
+
+  def _recordar_carpeta(self, ruta_archivo: str):
+    self._ajustes.setValue("ultima_carpeta", str(Path(ruta_archivo).parent))
+
+  def _ruta_arrastrada(self, evento) -> Path | None:
+    urls = evento.mimeData().urls() if evento.mimeData().hasUrls() else []
+    if len(urls) != 1 or not urls[0].isLocalFile():
+      return None
+    ruta = Path(urls[0].toLocalFile())
+    sufijo = ruta.suffix.lower()
+    if sufijo in EXTENSIONES_DATASET or sufijo == EXTENSION:
+      return ruta
+    return None
+
+  def dragEnterEvent(self, event):
+    if self._ruta_arrastrada(event) is not None and self.btn_cargar.isEnabled():
+      event.acceptProposedAction()
+    else:
+      event.ignore()
+
+  def dropEvent(self, event):
+    ruta = self._ruta_arrastrada(event)
+    if ruta is None:
+      event.ignore()
+      return
+    event.acceptProposedAction()
+    if ruta.suffix.lower() == EXTENSION:
+      if self.modelo_info is not None or self.datos is not None:
+        resp = QMessageBox.question(
+            self,
+            "Sustituir estado actual",
+            "¿Desea cargar un modelo guardado? Se perderá el estado actual de trabajo.",
+            QMessageBox.Yes | QMessageBox.Cancel,
+            QMessageBox.Cancel
+        )
+        if resp != QMessageBox.Yes:
+          return
+      self._recordar_carpeta(str(ruta))
+      self.cargar_modelo_desde_archivo(ruta)
+    else:
+      if self.modelo_info is not None:
+        resp = QMessageBox.question(
+            self,
+            "Descartar modelo",
+            "Tiene un modelo cargado o creado. Si carga un nuevo dataset se descartará. ¿Desea continuar?",
+            QMessageBox.Yes | QMessageBox.Cancel,
+            QMessageBox.Cancel
+        )
+        if resp != QMessageBox.Yes:
+          return
+      self._recordar_carpeta(str(ruta))
+      self.cargar_archivo(ruta)
+
+  def _copiar_formula(self):
+    formula = self.lbl_formula.text().strip()
+    if formula and formula != "-":
+      QGuiApplication.clipboard().setText(formula)
+      self.statusBar().showMessage("Fórmula copiada al portapapeles", 2500)
+
+  # ------------------------------------------------------------------
+  # Información del dataset, exportar gráfico y ayudas de predicción
+  # ------------------------------------------------------------------
+  @staticmethod
+  def _formatear_numero(valor) -> str:
+    return f"{valor:,.0f}".replace(",", ".") if abs(valor) >= 1e4 else f"{valor:.4g}"
+
+  def _describir_columna(self, serie: pd.Series) -> str:
+    vacios = int(serie.isna().sum())
+    texto_vacios = f" · {vacios} vacíos" if vacios else ""
+    if pd.api.types.is_numeric_dtype(serie):
+      f = self._formatear_numero
+      return (
+          f"Numérica · mín {f(serie.min())} · máx {f(serie.max())} · "
+          f"media {f(serie.mean())}{texto_vacios}"
+      )
+    return f"Texto · {serie.nunique()} valores distintos{texto_vacios} · no se puede usar en regresión"
+
+  def _resumen_dataset(self, datos: pd.DataFrame) -> str:
+    numericas = sum(pd.api.types.is_numeric_dtype(datos[c]) for c in datos.columns)
+    vacios = datos.isna().sum()
+    con_vacios = [f"{c} ({int(n)})" for c, n in vacios.items() if n > 0]
+    texto = f"{len(datos.columns)} columnas · {numericas} numéricas · {len(datos.columns) - numericas} de texto"
+    if con_vacios:
+      texto += " · Valores inexistentes en: " + ", ".join(con_vacios)
+    else:
+      texto += " · Sin valores inexistentes"
+    return texto + " · Pase el ratón sobre una columna en «Entradas:» para ver sus estadísticas."
+
+  def _exportar_grafico(self):
+    sugerencia = str(Path(self._ultima_carpeta() or ".") / "grafico_modelo.png")
+    ruta, _ = QFileDialog.getSaveFileName(
+        self, "Exportar gráfico", sugerencia,
+        "Imagen PNG (*.png);;Imagen SVG (*.svg);;Documento PDF (*.pdf)"
+    )
+    if not ruta:
+      return
+    if Path(ruta).suffix.lower() not in {".png", ".svg", ".pdf"}:
+      ruta += ".png"
+    try:
+      self.fig.savefig(ruta, dpi=150, facecolor=self.fig.get_facecolor(), bbox_inches="tight")
+    except OSError:
+      self._error(
+          "No se pudo exportar",
+          "No se pudo escribir el archivo. Elija otra carpeta e inténtelo de nuevo."
+      )
+      return
+    self._recordar_carpeta(ruta)
+    self.statusBar().showMessage(f"Gráfico exportado en {ruta}", 4000)
+
+  def _validar_campo_prediccion(self, campo: QLineEdit, texto: str):
+    texto = texto.strip()
+    invalido = False
+    if texto:
+      try:
+        float(texto.replace(",", "."))
+      except ValueError:
+        invalido = True
+    if campo.property("invalido") != invalido:
+      campo.setProperty("invalido", invalido)
+      campo.style().unpolish(campo)
+      campo.style().polish(campo)
+
+  def _anadir_historial(self, valores: dict, resultado: float, decimales: int):
+    entradas = ", ".join(f"{k} = {v:g}" for k, v in valores.items())
+    self._historial_predicciones.insert(0, f"{entradas}  →  {resultado:.{decimales}f}")
+    del self._historial_predicciones[5:]
+    if len(self._historial_predicciones) > 1:
+      self.lbl_historial.setText(
+          "Últimas predicciones:\n" + "\n".join(self._historial_predicciones[1:])
+      )
+
   def closeEvent(self, event):
+    self._temporizador_disco.stop()
     if self._hilo is not None and self._hilo.isRunning():
       self._hilo.quit()
       self._hilo.wait()
@@ -1002,11 +1360,12 @@ class VentanaPrincipal(QMainWindow):
         return
 
     archivo, _ = QFileDialog.getOpenFileName(
-        self, "Cargar modelo", "", f"Modelo (*{EXTENSION})"
+        self, "Cargar modelo", self._ultima_carpeta(), f"Modelo (*{EXTENSION})"
     )
     if not archivo:
       return
 
+    self._recordar_carpeta(archivo)
     self.cargar_modelo_desde_archivo(Path(archivo))
 
   def cargar_modelo_desde_archivo(self, ruta: Path):
@@ -1045,6 +1404,7 @@ class VentanaPrincipal(QMainWindow):
 
     # Mostrar información del modelo
     self.lbl_formula.setText(modelo_info.formula)
+    self.btn_copiar_formula.setEnabled(True)
 
     self.txt_descripcion.blockSignals(True)
     self.txt_descripcion.setText(modelo_info.descripcion or "")
@@ -1061,6 +1421,7 @@ class VentanaPrincipal(QMainWindow):
 
     self.grupo_modelo.setEnabled(True)
     self.btn_crear_modelo.setEnabled(False)  # Un modelo cargado no tiene datos para reentrenar
+    self.btn_exportar_grafico.setEnabled(False)
     self.btn_guardar.setEnabled(True)
 
     # Configurar panel de predicción con las variables del modelo
@@ -1289,7 +1650,7 @@ class VentanaPrincipal(QMainWindow):
     sugerencia = (
         str(self.ruta_actual)
         if (self.ruta_actual is not None and self.datos is None)
-        else ("modelo" + EXTENSION)
+        else str(Path(self._ultima_carpeta() or ".") / ("modelo" + EXTENSION))
     )
 
     ruta, _ = QFileDialog.getSaveFileName(
@@ -1298,6 +1659,7 @@ class VentanaPrincipal(QMainWindow):
     if not ruta:
       return
 
+    self._recordar_carpeta(ruta)
     ruta_final = asegurar_extension(ruta)
     if ruta_final != Path(ruta) and ruta_final.exists():
       r = QMessageBox.question(
@@ -1363,6 +1725,7 @@ class VentanaPrincipal(QMainWindow):
       self._actualizar_barra_estado()
 
       self.lbl_formula.setText(modelo_info.formula)
+      self.btn_copiar_formula.setEnabled(True)
 
       metricas = modelo_info.metricas
       self._establecer_metricas(
@@ -1418,6 +1781,7 @@ class VentanaPrincipal(QMainWindow):
       self._estilizar_grafico()
       self.fig.tight_layout()
       self.canvas.draw()
+      self.btn_exportar_grafico.setEnabled(True)
 
       # Configurar panel de predicción
       self.configurar_campos_prediccion(self.features_seleccionadas)
@@ -1460,6 +1824,13 @@ class VentanaPrincipal(QMainWindow):
       self.lbl_resultado_prediccion.setObjectName("lblResultadoPrediccion")
       layout_principal_pred.addWidget(self.lbl_resultado_prediccion)
 
+      self.lbl_historial = QLabel("")
+      self.lbl_historial.setObjectName("lblHistorial")
+      self.lbl_historial.setAlignment(Qt.AlignmentFlag.AlignCenter)
+      self.lbl_historial.setWordWrap(True)
+      layout_principal_pred.addWidget(self.lbl_historial)
+      self._historial_predicciones: list[str] = []
+
       self.inputs_prediccion: dict[str, QLineEdit] = {}
 
   def _limpiar_layout(self, layout):
@@ -1474,6 +1845,8 @@ class VentanaPrincipal(QMainWindow):
       self._limpiar_layout(self.layout_campos_prediccion)
       self.inputs_prediccion.clear()
       self.lbl_resultado_prediccion.setText("")
+      self._historial_predicciones = []
+      self.lbl_historial.setText("")
 
       for col in columnas_entrada:
           bloque_campo = QVBoxLayout()
@@ -1487,6 +1860,11 @@ class VentanaPrincipal(QMainWindow):
           campo.setPlaceholderText(f"Valor para {col}")
           campo.setAlignment(Qt.AlignmentFlag.AlignCenter)
           campo.setFixedWidth(220)
+          campo.returnPressed.connect(self._on_click_realizar_prediccion)
+          campo.setToolTip("Introduzca un número (se admite la coma decimal)")
+          campo.textChanged.connect(
+              lambda texto, c=campo: self._validar_campo_prediccion(c, texto)
+          )
           bloque_campo.addWidget(campo, alignment=Qt.AlignmentFlag.AlignHCenter)
 
           self.layout_campos_prediccion.addLayout(bloque_campo)
@@ -1538,6 +1916,7 @@ class VentanaPrincipal(QMainWindow):
           )
           self.lbl_resultado_prediccion.setVisible(True)
           self.lbl_resultado_prediccion.show()
+          self._anadir_historial(valores_validos, resultado, decimales)
 
       except Exception:
           logger.exception("Error al calcular la predicción")
