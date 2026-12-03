@@ -213,13 +213,12 @@ PLANTILLA_ESTILO = Template("""
   QGroupBox::title {
     subcontrol-origin: margin;
     left: 14px;
-    padding: 3px 12px;
-    background-color: $primario;
-    color: #ffffff;
-    border-radius: 9px;
+    padding: 0 6px;
+    background-color: transparent;
+    color: $texto;
   }
   QGroupBox:disabled { color: $texto_off; }
-  QGroupBox::title:disabled { background-color: $boton_off_fondo; color: $boton_off_texto; }
+  QGroupBox::title:disabled { background-color: transparent; color: $texto_off; }
   QPushButton {
     background-color: $primario;
     color: #ffffff;
@@ -330,7 +329,6 @@ PLANTILLA_ESTILO = Template("""
     background-color: $input_fondo; max-height: 14px;
   }
   QProgressBar::chunk { background-color: $primario; border-radius: 3px; }
-  QGroupBox[completado="true"]::title { background-color: #16a34a; color: #ffffff; }
   QLabel[nivel="bueno"] { color: #16a34a; font-weight: 700; }
   QLabel[nivel="medio"] { color: #d97706; font-weight: 700; }
   QLabel[nivel="malo"] { color: #dc2626; font-weight: 700; }
@@ -775,15 +773,6 @@ class VentanaPrincipal(QMainWindow):
     for grupo in self._grupos_pasos:
       grupo.installEventFilter(self)
 
-    # Marca en verde (con ✓) los pasos ya completados
-    self._pasos_titulados = [self.grupo_archivo] + self._grupos_pasos
-    self._titulos_base = {g: g.title() for g in self._pasos_titulados}
-    self._estado_pasos: dict[QGroupBox, bool] = {}
-    self._temporizador_pasos = QTimer(self)
-    self._temporizador_pasos.setInterval(250)
-    self._temporizador_pasos.timeout.connect(self._actualizar_pasos_completados)
-    self._temporizador_pasos.start()
-
   # ------------------------------------------------------------------
   # Sincronización múltiple entre columnas de la tabla y Entradas
   # ------------------------------------------------------------------
@@ -977,27 +966,6 @@ class VentanaPrincipal(QMainWindow):
       frase += " Posible sobreajuste: funciona bastante mejor en Train que en Test."
     self.lbl_interpretacion.setText(frase)
 
-  def _pasos_completados(self) -> dict:
-    hay_modelo = self.modelo_info is not None
-    return {
-        self.grupo_archivo: self.datos is not None or hay_modelo,
-        self.grupo_variables: self.datos is not None and self.grupo_split.isEnabled(),
-        self.grupo_split: self.train_df is not None and self.grupo_preproc.isEnabled(),
-        self.grupo_preproc: self.train_processed is not None,
-        self.grupo_modelo: hay_modelo,
-        self.grupo_prediccion: hay_modelo and bool(self._historial_predicciones),
-    }
-
-  def _actualizar_pasos_completados(self):
-    if self._estados_previos:   # interfaz bloqueada durante una carga
-      return
-    for grupo, completado in self._pasos_completados().items():
-      if self._estado_pasos.get(grupo) == completado:
-        continue
-      self._estado_pasos[grupo] = completado
-      grupo.setTitle(self._titulos_base[grupo] + ("  ✓" if completado else ""))
-      grupo.setProperty("completado", "true" if completado else "false")
-      self._repulir(grupo)
 
   # ------------------------------------------------------------------
   # Animaciones
