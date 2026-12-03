@@ -10,23 +10,28 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 import pandas as pd
 from PySide6.QtCore import (
     QAbstractTableModel,
+    QEasingCurve,
     QEvent,
     QItemSelectionModel,
     QModelIndex,
     QObject,
+    QPoint,
+    QPropertyAnimation,
     Qt,
     QThread,
     QSettings,
     QTimer,
+    QVariantAnimation,
     Signal,
 )
-from PySide6.QtGui import QAction, QActionGroup, QColor, QGuiApplication, QKeySequence
+from PySide6.QtGui import QAction, QColor, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QComboBox,
     QFileDialog,
     QFrame,
+    QGraphicsDropShadowEffect,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
@@ -69,15 +74,6 @@ logger = logging.getLogger(__name__)
 FILTRO_ARCHIVOS = "Datasets (*.csv *.xlsx *.xls *.sqlite *.db)"
 EXTENSIONES_DATASET = {".csv", ".xlsx", ".xls", ".sqlite", ".db"}
 TEXTO_SUBTITULO = "Pipeline de Machine Learning · Regresión lineal"
-FRASES_DISCO = [
-    "🪩 ¡Que empiece la fiesta de los datos!",
-    "💃 Regresión lineal, ritmo constante",
-    "🕺 Bailando con los mínimos cuadrados",
-    "🎶 R² sube, la pista se calienta",
-    "✨ Train y Test en la misma pista",
-    "🎧 Pinchando datos desde 2026",
-]
-VELOCIDADES_DISCO = {"Lenta": 300, "Normal": 150, "Rápida": 80}
 
 TEXTO_INICIO = (
     "Para empezar, cargue un dataset para crear un modelo "
@@ -162,15 +158,15 @@ TEMAS = {
     "oscuro": {
         "fondo": "#0f172a", "tarjeta": "#1e293b", "borde": "#334155",
         "texto": "#e2e8f0", "texto_suave": "#94a3b8", "texto_off": "#64748b",
-        "primario": "#6366f1", "primario_hover": "#818cf8", "primario_press": "#4f46e5",
-        "acento_fondo": "#1e1b4b", "acento_borde": "#4338ca", "acento_texto": "#c7d2fe",
+        "primario": "#2563eb", "primario_hover": "#3b82f6", "primario_press": "#1d4ed8",
+        "acento_fondo": "#0c1e3a", "acento_borde": "#1e40af", "acento_texto": "#bfdbfe",
         "input_fondo": "#0f172a", "input_borde": "#475569",
         "boton_off_fondo": "#334155", "boton_off_texto": "#64748b",
         "tabla_alterna": "#172033", "rejilla": "#334155", "cabecera_tabla": "#273449",
-        "seleccion_fondo": "#312e81", "seleccion_texto": "#e0e7ff",
-        "cabecera_ini": "#312e81", "cabecera_fin": "#4c1d95",
+        "seleccion_fondo": "#1e3a8a", "seleccion_texto": "#dbeafe",
+        "cabecera_ini": "#0f2b5b", "cabecera_fin": "#1e40af",
         "barra_fondo": "#020617", "barra_texto": "#cbd5e1",
-        "resultado": "#a5b4fc",
+        "resultado": "#93c5fd",
         "graf_figura": "#1e293b", "graf_ejes": "#0f172a", "graf_texto": "#cbd5e1",
         "graf_rejilla": "#475569",
     },
@@ -334,6 +330,11 @@ PLANTILLA_ESTILO = Template("""
     background-color: $input_fondo; max-height: 14px;
   }
   QProgressBar::chunk { background-color: $primario; border-radius: 3px; }
+  QGroupBox[completado="true"]::title { background-color: #16a34a; color: #ffffff; }
+  QLabel[nivel="bueno"] { color: #16a34a; font-weight: 700; }
+  QLabel[nivel="medio"] { color: #d97706; font-weight: 700; }
+  QLabel[nivel="malo"] { color: #dc2626; font-weight: 700; }
+  QLabel#lblInterpretacion { color: $texto_suave; font-size: 9pt; background: transparent; }
   QMessageBox { background-color: $tarjeta; }
   QMessageBox QLabel { background: transparent; color: $texto; }
 """)
@@ -381,6 +382,8 @@ class VentanaPrincipal(QMainWindow):
     contenido = QWidget()
     area_desplazable.setWidget(contenido)
     self.setCentralWidget(area_desplazable)
+    self.area_desplazable = area_desplazable
+    self._contenido = contenido
     layout_principal = QVBoxLayout(contenido)
     layout_principal.setContentsMargins(18, 18, 18, 18)
     layout_principal.setSpacing(12)
@@ -389,15 +392,6 @@ class VentanaPrincipal(QMainWindow):
     self._ajustes = QSettings("WINAMAX", "WINAMAX")
     self.setAcceptDrops(True)
     self._tema_actual = "oscuro" if self._ajustes.value("tema", "claro") == "oscuro" else "claro"
-
-    # Modo discoteca
-    self._disco_activo = False
-    self._disco_tono = 0
-    self._disco_pasos = 0
-    self._mayor_edad_confirmado = False
-    self._temporizador_disco = QTimer(self)
-    self._temporizador_disco.setInterval(150)
-    self._temporizador_disco.timeout.connect(self._paso_disco)
 
     cabecera = QFrame()
     cabecera.setObjectName("cabecera")
@@ -426,30 +420,25 @@ class VentanaPrincipal(QMainWindow):
     self.accion_modo_oscuro.toggled.connect(self._cambiar_modo_oscuro)
     menu_ajustes.addAction(self.accion_modo_oscuro)
 
-    self.accion_modo_disco = QAction("Modo discoteca 🪩 (+18)", self)
-    self.accion_modo_disco.setCheckable(True)
-    self.accion_modo_disco.toggled.connect(self._cambiar_modo_disco)
-    menu_ajustes.addAction(self.accion_modo_disco)
+    menu_ajustes.addSeparator()
+    self.accion_intro = QAction("Mostrar intro al iniciar", self)
+    self.accion_intro.setCheckable(True)
+    self.accion_intro.setChecked(self._ajustes.value("intro", True, type=bool))
+    self.accion_intro.toggled.connect(lambda activo: self._ajustes.setValue("intro", activo))
+    menu_ajustes.addAction(self.accion_intro)
 
-    self.menu_velocidad_disco = menu_ajustes.addMenu("Velocidad de la discoteca")
-    grupo_velocidad = QActionGroup(self)
-    grupo_velocidad.setExclusive(True)
-    for nombre, intervalo in VELOCIDADES_DISCO.items():
-      accion = QAction(nombre, self, checkable=True)
-      accion.setChecked(nombre == "Normal")
-      accion.triggered.connect(
-          lambda _=False, ms=intervalo: self._temporizador_disco.setInterval(ms)
-      )
-      grupo_velocidad.addAction(accion)
-      self.menu_velocidad_disco.addAction(accion)
-    self.menu_velocidad_disco.setEnabled(False)
+    accion_ayuda = QAction("Ayuda y atajos", self)
+    accion_ayuda.setShortcut(QKeySequence("F1"))
+    accion_ayuda.triggered.connect(self._mostrar_ayuda)
+    menu_ajustes.addAction(accion_ayuda)
+    self.addAction(accion_ayuda)  # F1 funciona aunque el menú esté cerrado
 
     self.btn_ajustes.setMenu(menu_ajustes)
     layout_cabecera.addWidget(self.btn_ajustes, alignment=Qt.AlignVCenter)
     layout_principal.addWidget(cabecera)
 
     # --- 1. Selección de archivo y Carga de Modelo ---
-    grupo_archivo = QGroupBox("1. Cargar datos (o cargar un modelo guardado)")
+    grupo_archivo = self.grupo_archivo = QGroupBox("1. Cargar datos (o cargar un modelo guardado)")
     layout_archivo = QHBoxLayout(grupo_archivo)
 
     self.btn_cargar = QPushButton("Cargar dataset")
@@ -658,6 +647,9 @@ class VentanaPrincipal(QMainWindow):
     self.lbl_r2_test = QLabel("-")
     self.lbl_mse_train = QLabel("-")
     self.lbl_mse_test = QLabel("-")
+    for etiqueta in (self.lbl_r2_train, self.lbl_r2_test, self.lbl_mse_train, self.lbl_mse_test):
+      etiqueta.setMinimumWidth(130)
+      etiqueta.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
 
     grid_metricas.addWidget(lbl_hdr_train, 0, 1)
     grid_metricas.addWidget(lbl_hdr_test, 0, 2)
@@ -669,6 +661,11 @@ class VentanaPrincipal(QMainWindow):
     grid_metricas.addWidget(self.lbl_mse_test, 2, 2)
 
     layout_bloque_metricas.addWidget(self.panel_metricas)
+    self.lbl_interpretacion = QLabel("")
+    self.lbl_interpretacion.setObjectName("lblInterpretacion")
+    self.lbl_interpretacion.setWordWrap(True)
+    self.lbl_interpretacion.setMaximumWidth(420)
+    layout_bloque_metricas.addWidget(self.lbl_interpretacion)
     layout_resultados.addLayout(layout_bloque_metricas, stretch=0)
 
     # Bloque derecho: Fórmula (Solución del modelo)
@@ -762,10 +759,46 @@ class VentanaPrincipal(QMainWindow):
         self.grupo_prediccion,
     ]
 
+    # Animaciones: contadores, pulso al desbloquear un paso y desplazamiento suave
+    self._animaciones: dict[QLabel, QVariantAnimation] = {}
+    self._pulsos: dict[QWidget, QVariantAnimation] = {}
+    self._sin_animar = False
+    self._pendientes_animar: list[QWidget] = []
+    self._anim_scroll: QPropertyAnimation | None = None
+    self._grupos_pasos = [
+        self.grupo_variables,
+        self.grupo_split,
+        self.grupo_preproc,
+        self.grupo_modelo,
+        self.grupo_prediccion,
+    ]
+    for grupo in self._grupos_pasos:
+      grupo.installEventFilter(self)
+
+    # Marca en verde (con ✓) los pasos ya completados
+    self._pasos_titulados = [self.grupo_archivo] + self._grupos_pasos
+    self._titulos_base = {g: g.title() for g in self._pasos_titulados}
+    self._estado_pasos: dict[QGroupBox, bool] = {}
+    self._temporizador_pasos = QTimer(self)
+    self._temporizador_pasos.setInterval(250)
+    self._temporizador_pasos.timeout.connect(self._actualizar_pasos_completados)
+    self._temporizador_pasos.start()
+
   # ------------------------------------------------------------------
   # Sincronización múltiple entre columnas de la tabla y Entradas
   # ------------------------------------------------------------------
   def eventFilter(self, source, event):
+    if (
+        event.type() == QEvent.EnabledChange
+        and source in getattr(self, "_grupos_pasos", ())
+        and source.isEnabled()
+        and not self._sin_animar
+        and self.isVisible()
+    ):
+      if source not in self._pendientes_animar:
+        self._pendientes_animar.append(source)
+        if len(self._pendientes_animar) == 1:
+          QTimer.singleShot(0, self._animar_pasos_desbloqueados)
     if (
         event.type() == QEvent.MouseButtonPress
         and event.button() == Qt.LeftButton
@@ -850,7 +883,7 @@ class VentanaPrincipal(QMainWindow):
     self._aplicar_tema()
 
   def _colores_actuales(self) -> dict:
-    return self._colores_disco() if self._disco_activo else TEMAS[self._tema_actual]
+    return TEMAS[self._tema_actual]
 
   def _aplicar_tema(self):
     colores = self._colores_actuales()
@@ -878,123 +911,6 @@ class VentanaPrincipal(QMainWindow):
       for t in leyenda.get_texts():
         t.set_color(texto)
 
-  # ------------------------------------------------------------------
-  # Modo discoteca
-  # ------------------------------------------------------------------
-  def _colores_disco(self) -> dict:
-    """Tema oscuro cuyos colores de acento giran por el círculo cromático."""
-    h = self._disco_tono
-
-    def c(desfase: int, sat: int, val: int) -> str:
-      return QColor.fromHsv((h + desfase) % 360, sat, val).name()
-
-    colores = dict(TEMAS["oscuro"])
-    colores.update({
-        "fondo": c(0, 200, 28),
-        "tarjeta": c(0, 170, 52),
-        "borde": c(0, 160, 110),
-        "primario": c(0, 220, 170),
-        "primario_hover": c(0, 200, 200),
-        "primario_press": c(0, 230, 140),
-        "cabecera_ini": c(0, 230, 200),
-        "cabecera_fin": c(120, 230, 200),
-        "acento_fondo": c(60, 170, 55),
-        "acento_borde": c(60, 200, 170),
-        "acento_texto": c(60, 90, 255),
-        "seleccion_fondo": c(180, 200, 120),
-        "seleccion_texto": "#ffffff",
-        "resultado": c(90, 110, 255),
-        "tabla_alterna": c(0, 180, 40),
-        "cabecera_tabla": c(0, 170, 70),
-        "graf_figura": c(0, 170, 52),
-        "graf_ejes": c(0, 200, 28),
-        "graf_rejilla": c(0, 140, 120),
-    })
-    return colores
-
-  def _paso_disco(self):
-    self._disco_tono = (self._disco_tono + 5) % 360
-    self._disco_pasos += 1
-    self._aplicar_tema()
-    self._titulo_arcoiris()
-    if self._disco_pasos % 20 == 0:
-      frase = FRASES_DISCO[(self._disco_pasos // 20) % len(FRASES_DISCO)]
-      self.lbl_subtitulo_app.setText(frase)
-    if self._disco_pasos % 3 == 0:
-      self._puntos_arcoiris()
-
-  def _titulo_arcoiris(self):
-    """Cada letra del título con un color distinto que va girando."""
-    letras = []
-    for i, letra in enumerate("WINAMAX"):
-      color = QColor.fromHsv((self._disco_tono + i * 40) % 360, 200, 255).name()
-      letras.append(f'<span style="color:{color}">{letra}</span>')
-    self.lbl_titulo_app.setText("".join(letras) + " 🪩")
-
-  def _puntos_arcoiris(self):
-    """Colorea los puntos del gráfico con un arcoíris que se desplaza."""
-    colecciones = self.ax.collections
-    if not colecciones:
-      return
-    import numpy as np
-    for desfase, coleccion in enumerate(colecciones):
-      n = len(coleccion.get_offsets())
-      if n == 0:
-        continue
-      if not hasattr(coleccion, "_color_original"):
-        coleccion._color_original = coleccion.get_facecolors().copy()
-      base = (self._disco_tono / 360 + desfase * 0.5) % 1.0
-      tonos = (base + np.linspace(0, 1, n, endpoint=False)) % 1.0
-      colores = [QColor.fromHsvF(t, 0.85, 1.0).getRgbF() for t in tonos]
-      coleccion.set_facecolors(colores)
-    self.canvas.draw_idle()
-
-  def _restaurar_tras_disco(self):
-    self.lbl_titulo_app.setText("WINAMAX")
-    self.lbl_subtitulo_app.setText(TEXTO_SUBTITULO)
-    for coleccion in self.ax.collections:
-      if hasattr(coleccion, "_color_original"):
-        coleccion.set_facecolors(coleccion._color_original)
-        del coleccion._color_original
-    self.canvas.draw_idle()
-
-  def _confirmar_mayoria_edad(self) -> bool:
-    if self._mayor_edad_confirmado:
-      return True
-    resp = QMessageBox.question(
-        self,
-        "Modo discoteca",
-        "El modo discoteca está reservado a mayores de edad (18 años o más) "
-        "y muestra colores cambiantes que pueden molestar a personas "
-        "sensibles a la luz.\n\n¿Eres mayor de edad y quieres activarlo?",
-        QMessageBox.Yes | QMessageBox.No,
-        QMessageBox.No,
-    )
-    if resp == QMessageBox.Yes:
-      self._mayor_edad_confirmado = True
-      return True
-    self._aviso("Modo discoteca", "El modo discoteca solo está disponible para mayores de edad.")
-    return False
-
-  def _cambiar_modo_disco(self, activado: bool):
-    if activado and not self._confirmar_mayoria_edad():
-      self.accion_modo_disco.blockSignals(True)
-      self.accion_modo_disco.setChecked(False)
-      self.accion_modo_disco.blockSignals(False)
-      return
-
-    self._disco_activo = activado
-    self.accion_modo_oscuro.setEnabled(not activado)
-    self.menu_velocidad_disco.setEnabled(activado)
-    if activado:
-      self._disco_pasos = 0
-      self.lbl_subtitulo_app.setText(FRASES_DISCO[0])
-      self._temporizador_disco.start()
-    else:
-      self._temporizador_disco.stop()
-      self._restaurar_tras_disco()
-    self._aplicar_tema()   # al apagarlo vuelve al tema claro/oscuro guardado
-
   def _establecer_metricas(
       self,
       r2_train: str = "-",
@@ -1002,10 +918,176 @@ class VentanaPrincipal(QMainWindow):
       mse_train: str = "-",
       mse_test: str = "-",
   ):
-    self.lbl_r2_train.setText(r2_train)
-    self.lbl_r2_test.setText(r2_test)
-    self.lbl_mse_train.setText(mse_train)
-    self.lbl_mse_test.setText(mse_test)
+    for etiqueta, texto in (
+        (self.lbl_r2_train, r2_train),
+        (self.lbl_r2_test, r2_test),
+        (self.lbl_mse_train, mse_train),
+        (self.lbl_mse_test, mse_test),
+    ):
+      try:
+        valor = float(texto)
+      except ValueError:
+        self._parar_animacion(etiqueta)
+        etiqueta.setText(texto)
+        continue
+      decimales = len(texto.split(".")[1]) if "." in texto else 0
+      self._animar_numero(etiqueta, valor, decimales)
+    self._actualizar_semaforo(r2_train, r2_test)
+
+  # ------------------------------------------------------------------
+  # Semáforo de calidad y pasos completados
+  # ------------------------------------------------------------------
+  @staticmethod
+  def _nivel_r2(r2: float) -> str:
+    if r2 >= 0.7:
+      return "bueno"
+    if r2 >= 0.4:
+      return "medio"
+    return "malo"
+
+  @staticmethod
+  def _repulir(widget: QWidget):
+    widget.style().unpolish(widget)
+    widget.style().polish(widget)
+
+  def _actualizar_semaforo(self, r2_train: str, r2_test: str):
+    """Colorea el R² (verde/ámbar/rojo) y explica en una frase qué significa."""
+    try:
+      v_train, v_test = float(r2_train), float(r2_test)
+    except ValueError:
+      for etiqueta in (self.lbl_r2_train, self.lbl_r2_test):
+        etiqueta.setProperty("nivel", "")
+        self._repulir(etiqueta)
+      self.lbl_interpretacion.setText("")
+      return
+
+    for etiqueta, valor in ((self.lbl_r2_train, v_train), (self.lbl_r2_test, v_test)):
+      etiqueta.setProperty("nivel", self._nivel_r2(valor))
+      self._repulir(etiqueta)
+
+    calificacion = {"bueno": "buen ajuste", "medio": "ajuste moderado", "malo": "ajuste débil"}
+    objetivo = (getattr(self.modelo_info, "target", None) if self.modelo_info else None) \
+        or self.target_seleccionado or "la salida"
+    porcentaje = max(0.0, v_test) * 100
+    frase = (
+        f"En test, el modelo explica el {porcentaje:.0f} % de la variación de "
+        f"{objetivo} ({calificacion[self._nivel_r2(v_test)]})."
+    )
+    if v_train - v_test > 0.1:
+      frase += " Posible sobreajuste: funciona bastante mejor en Train que en Test."
+    self.lbl_interpretacion.setText(frase)
+
+  def _pasos_completados(self) -> dict:
+    hay_modelo = self.modelo_info is not None
+    return {
+        self.grupo_archivo: self.datos is not None or hay_modelo,
+        self.grupo_variables: self.datos is not None and self.grupo_split.isEnabled(),
+        self.grupo_split: self.train_df is not None and self.grupo_preproc.isEnabled(),
+        self.grupo_preproc: self.train_processed is not None,
+        self.grupo_modelo: hay_modelo,
+        self.grupo_prediccion: hay_modelo and bool(self._historial_predicciones),
+    }
+
+  def _actualizar_pasos_completados(self):
+    if self._estados_previos:   # interfaz bloqueada durante una carga
+      return
+    for grupo, completado in self._pasos_completados().items():
+      if self._estado_pasos.get(grupo) == completado:
+        continue
+      self._estado_pasos[grupo] = completado
+      grupo.setTitle(self._titulos_base[grupo] + ("  ✓" if completado else ""))
+      grupo.setProperty("completado", "true" if completado else "false")
+      self._repulir(grupo)
+
+  # ------------------------------------------------------------------
+  # Animaciones
+  # ------------------------------------------------------------------
+  def _parar_animacion(self, etiqueta: QLabel):
+    anterior = self._animaciones.pop(etiqueta, None)
+    if anterior is not None:
+      anterior.stop()
+
+  def _animar_numero(self, etiqueta: QLabel, valor: float, decimales: int,
+                     prefijo: str = "", duracion: int = 900):
+    """Muestra `prefijo + valor` contando desde 0, como el bote de la intro.
+
+    El texto final es exactamente el mismo que sin animación.
+    """
+    self._parar_animacion(etiqueta)
+    texto_final = f"{prefijo}{valor:.{decimales}f}"
+    if not self.isVisible():
+      etiqueta.setText(texto_final)
+      return
+    anim = QVariantAnimation(self)
+    anim.setStartValue(0.0)
+    anim.setEndValue(1.0)
+    anim.setDuration(duracion)
+    anim.setEasingCurve(QEasingCurve.OutCubic)
+    anim.valueChanged.connect(
+        lambda t: etiqueta.setText(f"{prefijo}{valor * t:.{decimales}f}")
+    )
+    anim.finished.connect(lambda: etiqueta.setText(texto_final))
+    self._animaciones[etiqueta] = anim
+    anim.start()
+
+  def _animar_pasos_desbloqueados(self):
+    grupos = [g for g in self._pendientes_animar if g.isEnabled()]
+    self._pendientes_animar = []
+    if not grupos:
+      return
+    for grupo in grupos:
+      self._pulso(grupo)
+    primero = min(grupos, key=lambda g: g.mapTo(self._contenido, QPoint(0, 0)).y())
+    self._desplazar_suave_a(primero)
+
+  def _pulso(self, widget: QWidget):
+    """Resplandor del color del tema que aparece y se apaga alrededor de un paso recién desbloqueado."""
+    anterior = self._pulsos.pop(widget, None)
+    if anterior is not None:
+      anterior.stop()
+    sombra = QGraphicsDropShadowEffect(widget)
+    sombra.setOffset(0, 0)
+    sombra.setBlurRadius(0)
+    color_base = QColor(self._colores_actuales()["primario"])
+    sombra.setColor(QColor(color_base.red(), color_base.green(), color_base.blue(), 0))
+    widget.setGraphicsEffect(sombra)
+
+    anim = QVariantAnimation(self)
+    anim.setDuration(1100)
+    anim.setStartValue(0.0)
+    anim.setKeyValueAt(0.35, 1.0)
+    anim.setEndValue(0.0)
+    anim.setEasingCurve(QEasingCurve.InOutSine)
+
+    def pintar(t):
+      sombra.setBlurRadius(38 * t)
+      sombra.setColor(QColor(color_base.red(), color_base.green(), color_base.blue(), int(220 * t)))
+
+    def terminar():
+      widget.setGraphicsEffect(None)
+      self._pulsos.pop(widget, None)
+
+    anim.valueChanged.connect(pintar)
+    anim.finished.connect(terminar)
+    self._pulsos[widget] = anim
+    anim.start()
+
+  def _desplazar_suave_a(self, widget: QWidget):
+    """Desplaza la ventana con suavidad hasta un paso si no se ve."""
+    barra = self.area_desplazable.verticalScrollBar()
+    alto_visible = self.area_desplazable.viewport().height()
+    y = widget.mapTo(self._contenido, QPoint(0, 0)).y()
+    if barra.value() <= y <= barra.value() + alto_visible - 120:
+      return
+    destino = max(barra.minimum(), min(barra.maximum(), y - 12))
+    if self._anim_scroll is not None:
+      self._anim_scroll.stop()
+    self._anim_scroll = QPropertyAnimation(barra, b"value", self)
+    self._anim_scroll.setDuration(650)
+    self._anim_scroll.setStartValue(barra.value())
+    self._anim_scroll.setEndValue(destino)
+    self._anim_scroll.setEasingCurve(QEasingCurve.OutCubic)
+    self._anim_scroll.start()
 
   # ------------------------------------------------------------------
   # Mensajes al usuario (siempre mediante ventanas emergentes)
@@ -1073,6 +1155,13 @@ class VentanaPrincipal(QMainWindow):
 
   def _bloquear_interfaz(self, bloquear: bool):
     """Deshabilita (o restaura) los controles que iniciarían otra operación."""
+    self._sin_animar = True
+    try:
+      self._bloquear_interfaz_sin_animar(bloquear)
+    finally:
+      self._sin_animar = False
+
+  def _bloquear_interfaz_sin_animar(self, bloquear: bool):
     if bloquear:
       self._estados_previos = {w: w.isEnabled() for w in self._widgets_bloqueables}
       for w in self._widgets_bloqueables:
@@ -1337,8 +1426,31 @@ class VentanaPrincipal(QMainWindow):
           "Últimas predicciones:\n" + "\n".join(self._historial_predicciones[1:])
       )
 
+  def _mostrar_ayuda(self):
+    QMessageBox.information(
+        self,
+        "Ayuda y atajos",
+        "<b>Cómo usar WINAMAX</b>"
+        "<ol>"
+        "<li>Carga un dataset (CSV, Excel o SQLite) o un modelo guardado.</li>"
+        "<li>Elige las columnas de entrada y la de salida y pulsa «Aceptar».</li>"
+        "<li>Indica el porcentaje de test y la semilla y pulsa «Separar datos».</li>"
+        "<li>Si hay valores inexistentes, elige cómo tratarlos.</li>"
+        "<li>Crea el modelo y revisa la fórmula, las métricas y el gráfico.</li>"
+        "<li>Escribe valores en la sección 6 para hacer predicciones.</li>"
+        "</ol>"
+        "<b>Atajos de teclado</b>"
+        "<table cellpadding='3'>"
+        "<tr><td><b>Ctrl+O</b></td><td>Cargar dataset</td></tr>"
+        "<tr><td><b>Ctrl+M</b></td><td>Cargar modelo</td></tr>"
+        "<tr><td><b>Ctrl+S</b></td><td>Guardar modelo</td></tr>"
+        "<tr><td><b>Enter</b></td><td>Predecir (en los campos de la sección 6)</td></tr>"
+        "<tr><td><b>F1</b></td><td>Mostrar esta ayuda</td></tr>"
+        "</table>"
+        "<p>También puedes arrastrar un dataset o un modelo a la ventana.</p>",
+    )
+
   def closeEvent(self, event):
-    self._temporizador_disco.stop()
     if self._hilo is not None and self._hilo.isRunning():
       self._hilo.quit()
       self._hilo.wait()
@@ -1911,8 +2023,9 @@ class VentanaPrincipal(QMainWindow):
           if not isinstance(decimales, int):
               decimales = 4
 
-          self.lbl_resultado_prediccion.setText(
-              f"{col_salida} = {resultado:.{decimales}f}"
+          self._animar_numero(
+              self.lbl_resultado_prediccion, resultado, decimales,
+              prefijo=f"{col_salida} = ",
           )
           self.lbl_resultado_prediccion.setVisible(True)
           self.lbl_resultado_prediccion.show()
@@ -1931,7 +2044,16 @@ def main():
   logging.basicConfig(level=logging.INFO)
   app = QApplication(sys.argv)
   ventana = VentanaPrincipal()
-  ventana.show()
+
+  if QSettings("WINAMAX", "WINAMAX").value("intro", True, type=bool):
+    from winamax.intro import PantallaIntro
+
+    intro = PantallaIntro()
+    intro.terminada.connect(ventana.show)
+    intro.iniciar()
+  else:
+    ventana.show()
+
   sys.exit(app.exec())
 
 
